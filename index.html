@@ -220,6 +220,11 @@ body.life-on .app{padding:0;max-width:none}
 .pbres button{text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-weight:600}
 .pbprev{height:110px;border-radius:12px;background:var(--raise) center/cover;margin:8px 0;display:grid;place-items:end start;padding:8px 12px;color:#fff;font-weight:700;text-shadow:0 1px 6px #000;font-size:14px}
 .pbprev:empty{display:none}
+.profs{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:8px 0}
+.prof{position:relative;height:68px;border-radius:10px;border:1px solid var(--line);background:var(--raise) center/cover;overflow:hidden}
+.prof .ppick{position:absolute;inset:0;width:100%;border:0;display:flex;align-items:flex-end;padding:6px 34px 6px 8px;text-align:left;font-weight:700;font-size:13.5px;background:linear-gradient(transparent 25%,rgba(0,0,0,.7));color:#fff;text-shadow:0 1px 4px #000}
+.prof.noart .ppick{background:none;color:var(--ink);text-shadow:none}
+.prof .pdel{position:absolute;top:3px;right:3px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:17px;line-height:1;display:grid;place-items:center}
 .stage{perspective:600px;display:grid;place-items:center;min-height:132px;margin:8px 0 4px}
 .coin{width:96px;height:96px;position:relative;transform-style:preserve-3d}
 .coin.hop{animation:hop 1.6s cubic-bezier(.3,.6,.4,1)}
@@ -1533,6 +1538,30 @@ function newLife(n,start,old){
 function loadLife(){try{const j=JSON.parse(localStorage.getItem('pb-life')||'null');if(j&&Array.isArray(j.players)&&j.players.length>=2&&j.players.length<=6)return j;}catch(e){}return newLife(4,40);}
 S.life=loadLife();S.lifeView={};S.first=-1;S.spin=-1;S.cmdMode=-1;S.lifePend=null;
 let lifeSaveT;function saveLife(now){clearTimeout(lifeSaveT);const go=()=>{try{localStorage.setItem('pb-life',JSON.stringify(S.life));}catch(e){}};if(now)go();else lifeSaveT=setTimeout(go,300);}
+/* Saved player profiles (name + commander art) for reuse across games. */
+function loadProfiles(){try{const j=JSON.parse(localStorage.getItem('pb-profiles')||'[]');if(Array.isArray(j))return j.filter(x=>x&&typeof x.name==='string'&&x.id);}catch(e){}return [];}
+S.profiles=loadProfiles();
+const saveProfiles=()=>{try{localStorage.setItem('pb-profiles',JSON.stringify(S.profiles));}catch(e){}};
+const profileStyle=pr=>artOK(pr.bg)?` style="background-image:url('${esc(pr.bg)}')"`:'';
+function profilesHTML(){
+  if(!S.profiles.length)return '<div class="hsub">No saved profiles yet. Set a name and art below, then tap Save as profile to reuse them in later games.</div>';
+  return `<div class="profs">${S.profiles.map(pr=>`<div class="prof${artOK(pr.bg)?'':' noart'}"${profileStyle(pr)}><button class="ppick" data-a="profpick" data-id="${esc(pr.id)}" aria-label="Use profile ${esc(pr.name)}">${esc(pr.name)}</button><button class="pdel" data-a="profdel" data-id="${esc(pr.id)}" aria-label="Delete profile ${esc(pr.name)}">×</button></div>`).join('')}</div>`;
+}
+function paintProfiles(){const el=$('#profs');if(el)el.innerHTML=profilesHTML();}
+function profileSave(){
+  const nm=($('#pnin').value||'').trim().slice(0,20),ps=S.psheet;
+  if(!nm){toast('Enter a name first');return;}
+  const ex=S.profiles.find(x=>x.name.toLowerCase()===nm.toLowerCase());
+  if(ex){ex.name=nm;ex.bg=ps.bg;ex.bgName=ps.bgName;S.profiles=[ex,...S.profiles.filter(x=>x!==ex)];toast('Updated profile '+nm);}
+  else{S.profiles.unshift({id:uid(),name:nm,bg:ps.bg,bgName:ps.bgName});toast('Saved profile '+nm);}
+  saveProfiles();paintProfiles();
+}
+function profileUse(id){
+  const pr=S.profiles.find(x=>x.id===id),ps=S.psheet;if(!pr||!ps)return;
+  const p=S.life.players[ps.i];p.name=pr.name;p.bg=artOK(pr.bg)?pr.bg:'';p.bgName=pr.bgName||'';
+  S.profiles=[pr,...S.profiles.filter(x=>x!==pr)];saveProfiles();
+  saveLife(true);$('#dlg').close();redrawAll();
+}
 const isDead=p=>p.life<=0||p.poison>=10||Object.values(p.cmd||{}).some(v=>v>=21);
 function lifeGeo(n,i){
   if(n===2)return {rot:i===0,span:false};
@@ -1707,11 +1736,13 @@ async function spinFirst(){
 function playerSheet(i){
   const p=S.life.players[i];S.psheet={i,bg:p.bg||'',bgName:p.bgName||''};
   $('#dlg').innerHTML=`<div class="sheet"><div class="bar" style="justify-content:space-between;margin:0"><h2 style="margin:0">Player ${i+1}</h2><button class="btn small" data-a="close">Close</button></div>
+    <h3>Saved profiles</h3><div id="profs">${profilesHTML()}</div>
     <h3>Name</h3><input type="text" id="pnin" maxlength="20" value="${esc(p.name)}" autocomplete="off" autocapitalize="words">
     <h3>Background art</h3><div class="hsub" style="margin-bottom:8px">Search a card by name, such as your commander, to use its art.</div>
     <input type="search" id="pbq" placeholder="Search card name" autocomplete="off" enterkeyhint="search"><div class="pbres" id="pbres"></div>
     <div class="pbprev" id="pbprev"></div>
-    <div class="bar"><button class="btn primary" data-a="psave" style="flex:1">Save</button><button class="btn" data-a="pbclear">Remove art</button></div></div>`;
+    <div class="bar"><button class="btn primary" data-a="psave" style="flex:1">Save</button><button class="btn" data-a="pbclear">Remove art</button></div>
+    <div class="bar"><button class="btn" data-a="profsave" style="flex:1">Save as profile</button></div></div>`;
   paintPrev();
 }
 function paintPrev(){const el=$('#pbprev');if(!el)return;const ps=S.psheet;
@@ -1811,6 +1842,9 @@ document.addEventListener('click',async ev=>{
     case 'pbpick':pbPick(el.dataset.n);break;
     case 'pbclear':S.psheet.bg='';S.psheet.bgName='';paintPrev();break;
     case 'psave':{const ps=S.psheet,p=S.life.players[ps.i],nm=$('#pnin').value.trim();if(nm)p.name=nm.slice(0,20);p.bg=ps.bg;p.bgName=ps.bgName;saveLife(true);$('#dlg').close();if(S.cmdMode>=0||true)redrawAll();break;}
+    case 'profpick':profileUse(id);break;
+    case 'profsave':profileSave();break;
+    case 'profdel':{const pr=S.profiles.find(x=>x.id===id);if(pr&&confirm('Delete the profile "'+pr.name+'"?')){S.profiles=S.profiles.filter(x=>x!==pr);saveProfiles();paintProfiles();}break;}
     case 'cmdstart':S.cmdMode=+el.dataset.p;redrawAll();break;
     case 'cmddone':S.cmdMode=-1;redrawAll();break;
     case 'lview':{const i=+el.dataset.p;S.lifeView[i]=S.lifeView[i]==='counts'?'':'counts';redrawTile(i);break;}
